@@ -78,10 +78,10 @@ dirs = "7.0.0"
 agentgear-derive = { workspace = true, optional = true }
 fastrand = "2.5.0"
 fs4 = { version = "1.1.0", features = ["sync"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 # preserve_order: a config read-modify-write keeps the user's existing key order
 # instead of re-sorting their whole file on our first write.
-serde_json = { version = "1.0.151", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_norway = { version = "0.9.42", optional = true }
 sha2 = "0.11.0"
 tar = { version = "0.4.46", optional = true, default-features = false }
