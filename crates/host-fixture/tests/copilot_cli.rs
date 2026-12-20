@@ -360,7 +360,7 @@ fn copilot_cli_self_heal_preserves_a_disabled_plugin_but_explicit_setup_reenable
 /// the frozen check (like claude), so the user's explicit request is never dropped.
 #[test]
 fn copilot_cli_explicit_setup_reenables_a_frozen_disabled_install() {
-    let env = Env::new("frozen-disabled").fake_plugin_version("0.1.6");
+    let env = Env::new("frozen-disabled").fake_plugin_version("999.0.0");
     let state_path = env.copilot_home.join("fake-copilot-state.json");
     let read_state = || serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&state_path).unwrap()).unwrap();
 
@@ -396,7 +396,11 @@ fn copilot_cli_explicit_setup_reenables_and_updates_a_disabled_stale_install() {
 
     let (ok, out) = env.fixture(&["setup", "--agent", "copilot-cli"]);
     assert!(ok, "re-setup failed: {out}");
-    assert_eq!(out, r#"Updated { from: Some("0.1.4"), to: "0.1.5" }"#, "a disabled stale install must update, got {out}");
+    assert_eq!(
+        out,
+        concat!("Updated { from: Some(\"0.1.4\"), to: \"", env!("CARGO_PKG_VERSION"), "\" }"),
+        "a disabled stale install must update, got {out}"
+    );
     let doc = read_state();
     assert_eq!(doc["plugins"][0]["disabled"], serde_json::json!(false), "the stale row stayed disabled");
 }
@@ -405,7 +409,7 @@ fn copilot_cli_explicit_setup_reenables_and_updates_a_disabled_stale_install() {
 /// re-enables it and refreshes the tree.
 #[test]
 fn copilot_cli_explicit_setup_reenables_a_disabled_install_with_a_changed_tree() {
-    let env = Env::new("refresh-disabled").fake_plugin_version("0.1.5");
+    let env = Env::new("refresh-disabled").fake_plugin_version(env!("CARGO_PKG_VERSION"));
     let src = env.root.join("src-plugin");
     copy_dir_all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin"), &src);
     let source = src.to_str().unwrap().to_string();
@@ -682,7 +686,7 @@ fn copilot_cli_restages_a_version_bump_without_reinstall() {
 
     let (ok, out) = env.fixture(&["setup", "--agent", "copilot-cli", "--path", &source]);
     assert!(ok, "update setup failed: {out}");
-    assert_eq!(out, r#"Updated { from: Some("0.1.4"), to: "0.1.5" }"#);
+    assert_eq!(out, concat!("Updated { from: Some(\"0.1.4\"), to: \"", env!("CARGO_PKG_VERSION"), "\" }"));
     assert!(fs::read_to_string(&staged).unwrap().contains("bump-edit"), "the version bump never re-staged the tree");
     assert_eq!(
         count(&calls(), "plugin uninstall"),

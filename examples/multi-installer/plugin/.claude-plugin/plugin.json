@@ -1,6 +1,6 @@
 {
   "name": "multi-installer",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "agentgear example plugin: setup picker demonstrating the backend enumeration API.",
   "author": { "name": "agentgear examples" },
   "mcpServers": {
