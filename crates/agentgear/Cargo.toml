@@ -11,6 +11,7 @@ readme = "../../README.md"
 documentation = "https://docs.rs/agentgear"
 keywords = ["claude-code", "plugin", "derive-macro", "coding-agent", "self-heal"]
 categories = ["development-tools", "config"]
+publish = true
 
 # `--cfg docsrs` is inert until the crate root opts in. The form that builds on
 # the nightly docs.rs uses:

@@ -11,6 +11,7 @@ readme = "../../README.md"
 documentation = "https://docs.rs/agentgear-derive"
 keywords = ["claude-code", "plugin", "derive-macro", "proc-macro"]
 categories = ["development-tools"]
+publish = true
 
 [package.metadata.docs.rs]
 all-features = true
