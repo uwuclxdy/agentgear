@@ -16,8 +16,15 @@ name: pin-bump
 # bumped legs are therefore verified HERE, as this workflow's own matrix jobs on the
 # pushed branch head. Their
 # check runs attach to the commit the run started from, not to that branch head, so the
-# PR's Checks tab stays empty and the PR body links the run. The PR never merges itself:
-# landing it is the human part of the alarm.
+# PR's Checks tab stays empty and the PR body links the run. The PR job then closes every
+# older open bump PR — the workflow's own: github-actions app, same repository, `mommy`
+# base, `pin-bump/<YYYYMMDD>` head naming a real calendar date — with exactly
+# `Superseded by #<n>.`, n being today's PR number, never merging one and never deleting
+# a branch. A dated head newer than today's means this run replays a stale day: the PR
+# job refuses to create or close anything. Its script is checked out from the base branch
+# (never a branch this workflow pushed), and every comment and close follows a
+# successful, complete open-PR listing showing exactly one open replacement. The PR never
+# merges itself: landing it is the human part of the alarm.
 #
 # GitHub disables a public repo's scheduled workflow after 60 days without repository
 # activity: re-enable it from the Actions tab.
@@ -164,30 +171,27 @@ jobs:
     needs: [plan, legs]
     if: needs.plan.outputs.legs != '[]' && needs.legs.result == 'success'
     runs-on: ubuntu-latest
+    # pull-requests: write covers the create, the older-PR comments and their closes;
+    # contents: read lets the checkout read the base-branch script. Permissions do not
+    # decide which ref is checked out, so the step below pins it to `mommy`.
     permissions:
       contents: read
       pull-requests: write
     env:
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: open the bump pull request
+      - uses: actions/checkout@v7
+        with:
+          # A workflow_dispatch run can start on any ref; this job must execute only the
+          # trusted base-branch script with pull-requests: write, never a pushed bump
+          # branch's code.
+          ref: mommy
+          persist-credentials: false
+      - name: open the bump pull request and close older bumps
         env:
           BRANCH: ${{ needs.plan.outputs.branch }}
           LEG_LIST: ${{ needs.plan.outputs.list }}
-        run: |
-          open_count=$(gh pr list --head "$BRANCH" --state open --json number --jq 'length')
-          if [ "$open_count" != "0" ]; then
-            echo "a pull request for $BRANCH is already open"
-            exit 0
-          fi
-          {
-            echo '## What does this PR do'
-            echo
-            echo "Bumps the docker leg pins \`pin-staleness\` marked stale on the $(date -u +%F) run: $LEG_LIST."
-            echo
-            echo "Every bumped leg passed its \`run.sh <leg>\` leg on this branch: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. The bump run never merges; these pins are only current again once this lands."
-          } > "$RUNNER_TEMP/pr-body.md"
-          gh pr create --base mommy --head "$BRANCH" --title "test(docker): bump the $LEG_LIST leg pins" --body-file "$RUNNER_TEMP/pr-body.md"
+        run: bash crates/host-fixture/tests/docker/bump-pr.sh
 
   notify:
     needs: [plan, legs, pr]
@@ -213,11 +217,9 @@ jobs:
             exit 0
           fi
           {
-            echo 'The pin-bump run could not open or extend the bump PR:'
+            echo 'The pin-bump run failed.'
             echo
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            echo "plan: $PLAN_RESULT, legs: $LEGS_RESULT, pr: $PR_RESULT — the run log holds the refusal or the failing leg."
-            echo
-            echo 'The pins stay stale until the bump lands by hand.'
+            echo "plan: $PLAN_RESULT, legs: $LEGS_RESULT, pr: $PR_RESULT"
           } > "$RUNNER_TEMP/comment-body.md"
           gh issue comment "$number" --body-file "$RUNNER_TEMP/comment-body.md"
