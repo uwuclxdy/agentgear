@@ -195,6 +195,7 @@ name = "from-github"
 version = "0.1.5"
 dependencies = [
  "agentgear",
+ "serde_json",
 ]
 
 [[package]]

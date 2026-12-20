@@ -21,3 +21,8 @@ agentgear = { path = "../../crates/agentgear", default-features = false, feature
 # tree for rebuilds; with `embed` off it skips the compress-and-bake step.
 [build-dependencies]
 agentgear = { path = "../../crates/agentgear", default-features = false, features = ["derive", "claude"] }
+
+# The wiring tests observe `claude plugin list --json` through the shared
+# test-only observation helper.
+[dev-dependencies]
+serde_json = "1.0.157"

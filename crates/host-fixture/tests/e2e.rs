@@ -17,6 +17,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod common;
+
+use common::{PluginRow, plugin_row};
+
 const PLUGIN_ID: &str = "ez-fixture-plugin@ez-fixture-plugin";
 const BIN: &str = env!("CARGO_BIN_EXE_host_fixture");
 
@@ -97,11 +101,14 @@ impl Env {
         (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string())
     }
 
-    fn plugin_list(&self) -> String {
+    /// The fixture's own row from `claude plugin list --json`: a failed command
+    /// or malformed body panics, never reads as absent.
+    fn plugin_row(&self) -> Option<PluginRow> {
         let mut cmd = Command::new("claude");
         cmd.args(["plugin", "list", "--json"]);
         self.apply(&mut cmd);
-        String::from_utf8_lossy(&cmd.output().unwrap().stdout).trim().to_string()
+        let out = cmd.output().unwrap();
+        plugin_row(&out, PLUGIN_ID).unwrap_or_else(|err| panic!("{err}"))
     }
 
     fn marketplace_list(&self) -> String {
@@ -232,7 +239,8 @@ fn full_lifecycle() {
     let (ok, out) = env.fixture("setup");
     assert!(ok, "setup failed: {out}");
     assert_eq!(out, "Installed");
-    assert!(env.plugin_list().contains(PLUGIN_ID), "plugin not registered after setup");
+    let row = env.plugin_row();
+    assert!(row.is_some(), "plugin not registered after setup: {row:?}");
 
     // second install is a no-op (already converged).
     let (ok, out) = env.fixture("setup");
@@ -245,10 +253,12 @@ fn full_lifecycle() {
     // never-resurrect: a deliberate manual uninstall must NOT be reinstalled;
     // self_heal clears the stale marker and stays out.
     env.manual_uninstall();
-    assert_eq!(env.plugin_list(), "[]", "manual uninstall did not empty the list");
+    let row = env.plugin_row();
+    assert!(row.is_none(), "manual uninstall did not remove the plugin: {row:?}");
     let (ok, out) = env.fixture("self-heal");
     assert!(ok && out == "Cleared", "self-heal after manual uninstall should clear, got {out}");
-    assert_eq!(env.plugin_list(), "[]", "self-heal resurrected a deliberate uninstall");
+    let row = env.plugin_row();
+    assert!(row.is_none(), "self-heal resurrected a deliberate uninstall: {row:?}");
 
     // doctor is healthy once the binary is reachable on PATH.
     env.fixture("setup");
@@ -260,7 +270,8 @@ fn full_lifecycle() {
     // uninstall: plugin gone + refcount-gated marketplace removed.
     let (ok, out) = env.fixture("uninstall");
     assert!(ok && out == "Removed", "uninstall failed: {out}");
-    assert_eq!(env.plugin_list(), "[]", "plugin still present after uninstall");
+    let row = env.plugin_row();
+    assert!(row.is_none(), "plugin still present after uninstall: {row:?}");
     assert_eq!(env.marketplace_list(), "[]", "marketplace not refcount-removed after uninstall");
 }
 
@@ -279,11 +290,13 @@ fn install_via_path_source() {
     let (ok, out) = env.fixture_args(&["setup", "--path", plugin_dir.to_str().unwrap()]);
     assert!(ok, "path setup failed: {out}");
     assert_eq!(out, "Installed", "path install did not register");
-    assert!(env.plugin_list().contains(PLUGIN_ID), "plugin not registered after path setup");
+    let row = env.plugin_row();
+    assert!(row.is_some(), "plugin not registered after path setup: {row:?}");
 
     let (ok, out) = env.fixture("uninstall");
     assert!(ok && out == "Removed", "uninstall after path install failed: {out}");
-    assert_eq!(env.plugin_list(), "[]", "plugin still present after uninstall");
+    let row = env.plugin_row();
+    assert!(row.is_none(), "plugin still present after uninstall: {row:?}");
 }
 
 #[test]
@@ -303,7 +316,8 @@ fn self_heal_repairs_a_path_install_from_the_persisted_path() {
     let (ok, out) = env.fixture_args(&["setup", "--path", src_plugin.to_str().unwrap()]);
     assert!(ok, "path setup failed: {out}");
     assert_eq!(out, "Installed", "path install did not register");
-    assert!(env.plugin_list().contains(PLUGIN_ID), "plugin not registered after path setup");
+    let row = env.plugin_row();
+    assert!(row.is_some(), "plugin not registered after path setup: {row:?}");
 
     // Mutate the path source after install: a marker the baked blob never carries,
     // so a re-materialize can only reproduce it by reading this dir again.
@@ -386,7 +400,8 @@ fn self_heal_repairs_a_broken_install() {
 
     let (ok, _) = env.fixture("setup");
     assert!(ok);
-    assert!(env.plugin_list().contains(PLUGIN_ID));
+    let row = env.plugin_row();
+    assert!(row.is_some(), "plugin not registered after setup: {row:?}");
 
     // Registered, but the cache files are gone: self_heal must repair (not clear,
     // since the marker is present and the entry still exists).
@@ -413,7 +428,8 @@ fn self_heal_takes_over_an_unowned_install() {
 
     let (ok, _) = env.fixture("setup");
     assert!(ok);
-    assert!(env.plugin_list().contains(PLUGIN_ID));
+    let row = env.plugin_row();
+    assert!(row.is_some(), "plugin not registered after setup: {row:?}");
 
     // Marker absent: the tree CC holds is unaccounted for (the hash lives in the
     // marker), so the probe reads `NeedsRepair` and the heal re-hands the tree
@@ -422,7 +438,8 @@ fn self_heal_takes_over_an_unowned_install() {
     let (ok, out) = env.fixture("self-heal");
     assert!(ok, "self-heal errored on an unowned install: {out}");
     assert_eq!(out, "Repaired", "expected an unowned install to be re-handed the tree, got {out}");
-    assert!(env.plugin_list().contains(PLUGIN_ID), "the takeover dropped the install");
+    let row = env.plugin_row();
+    assert!(row.is_some(), "the takeover dropped the install: {row:?}");
 
     // The marker is back and records the tree, so the next heal no-ops.
     let (ok, out) = env.fixture("self-heal");
@@ -442,17 +459,20 @@ fn self_heal_respects_disable_but_explicit_install_reenables() {
 
     env.fixture("setup");
     env.manual_disable();
-    assert!(env.plugin_list().contains("\"enabled\": false"), "manual disable did not take");
+    let row = env.plugin_row();
+    assert_eq!(row.as_ref().map(|row| row.enabled), Some(false), "manual disable did not take: {row:?}");
 
     // self_heal must NOT re-enable a deliberate disable.
     let (ok, out) = env.fixture("self-heal");
     assert!(ok && out == "NoOp", "self-heal should leave a disabled plugin alone, got {out}");
-    assert!(env.plugin_list().contains("\"enabled\": false"), "self-heal re-enabled a deliberate disable");
+    let row = env.plugin_row();
+    assert_eq!(row.as_ref().map(|row| row.enabled), Some(false), "self-heal re-enabled a deliberate disable: {row:?}");
 
     // An explicit setup DOES re-enable (install flips enable state).
     let (ok, out) = env.fixture("setup");
     assert!(ok && out == "Repaired", "explicit setup should re-enable, got {out}");
-    assert!(env.plugin_list().contains("\"enabled\": true"), "explicit setup did not re-enable");
+    let row = env.plugin_row();
+    assert_eq!(row.as_ref().map(|row| row.enabled), Some(true), "explicit setup did not re-enable: {row:?}");
 
     env.fixture("uninstall");
 }

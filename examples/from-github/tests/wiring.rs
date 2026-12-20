@@ -14,6 +14,10 @@
 use agentgear::{PluginHost, Source};
 use from_github::FromGithub;
 
+#[cfg(unix)]
+#[path = "../../../crates/host-fixture/tests/common/mod.rs"]
+mod common;
+
 #[test]
 fn bakes_no_blob() {
     assert!(FromGithub::embedded_blob().is_empty(), "`embed = false` must bake an empty blob");
@@ -37,10 +41,12 @@ mod spawned {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Command, Output};
 
     use agentgear::{PluginHost, Source};
     use from_github::FromGithub;
+
+    use crate::common::{PluginRow, plugin_row};
 
     const BIN: &str = env!("CARGO_BIN_EXE_from-github");
     const PLUGIN_ID: &str = "from-github@from-github";
@@ -111,6 +117,12 @@ mod spawned {
         assert!(stderr.contains("embed"), "error should point at the embed feature:\n{stderr}");
     }
 
+    /// The fixture's own row from a finished `claude plugin list --json` run: a
+    /// failed command or malformed body is a panic, never an absence.
+    fn fixture_row(out: &Output) -> Option<PluginRow> {
+        plugin_row(out, PLUGIN_ID).unwrap_or_else(|err| panic!("{err}"))
+    }
+
     /// The GitHub flow against a real `claude`: `setup` uses DEFAULT_SOURCE (the
     /// `v{version}` tag), so `ensure_marketplace` sends `{repo}@{ref_}` and the
     /// marketplace tracks the pinned tag. Proven green against the pushed version
@@ -148,9 +160,10 @@ mod spawned {
         let mut list = Command::new("claude");
         list.args(["plugin", "list", "--json"]).env("CLAUDE_CONFIG_DIR", sb.root.join("cfg"));
         sb.apply(&mut list, &path);
-        let listed = String::from_utf8_lossy(&list.output().unwrap().stdout).into_owned();
-        assert!(listed.contains(PLUGIN_ID), "plugin not registered from the GitHub source:\n{listed}");
-        assert!(listed.contains(env!("CARGO_PKG_VERSION")), "installed version is not the pinned version tag:\n{listed}");
+        let row = fixture_row(&list.output().unwrap());
+        assert!(row.is_some(), "plugin not registered from the GitHub source: {row:?}");
+        let version = row.as_ref().and_then(|row| row.version.as_deref());
+        assert_eq!(version, Some(env!("CARGO_PKG_VERSION")), "installed version is not the pinned version tag: {row:?}");
     }
 
     /// The live re-point: a binary that tracks a newer tag than the pin it finds must
@@ -197,11 +210,13 @@ mod spawned {
         let installed = claude(&["plugin", "install", PLUGIN_ID, "--scope", "user"]);
         assert!(installed.status.success(), "installing at {old_ref} failed:\n{}", String::from_utf8_lossy(&installed.stderr));
         let old_version = old_ref.trim_start_matches('v');
-        let listed = String::from_utf8_lossy(&claude(&["plugin", "list", "--json"]).stdout).into_owned();
-        assert!(
-            listed.contains(&format!("\"version\": \"{old_version}\"")),
+        let row = fixture_row(&claude(&["plugin", "list", "--json"]));
+        let version = row.as_ref().and_then(|row| row.version.as_deref());
+        assert_eq!(
+            version,
+            Some(old_version),
             "the sandbox must start pinned at {old_version} (derived from {old_ref}); set \
-             AGENTGEAR_E2E_GITHUB_OLD_REF to a released tag whose plugin version differs:\n{listed}"
+             AGENTGEAR_E2E_GITHUB_OLD_REF to a released tag whose plugin version differs: {row:?}"
         );
 
         // The binary tracks the current tag; its update is the version bump.
@@ -218,13 +233,15 @@ mod spawned {
         );
 
         let tag = concat!("v", env!("CARGO_PKG_VERSION"));
-        let listed = String::from_utf8_lossy(&claude(&["plugin", "list", "--json"]).stdout).into_owned();
-        assert!(listed.contains(&format!("\"version\": \"{}\"", env!("CARGO_PKG_VERSION"))), "the plugin must now sit on {tag}:\n{listed}");
+        let row =
+            fixture_row(&claude(&["plugin", "list", "--json"])).unwrap_or_else(|| panic!("the plugin must still be installed on {tag}"));
+        assert_eq!(row.version.as_deref(), Some(env!("CARGO_PKG_VERSION")), "the plugin must now sit on {tag}: {row:?}");
+        let cache = Path::new("from-github").join("from-github").join(env!("CARGO_PKG_VERSION"));
         assert!(
-            listed.contains(&format!("from-github/from-github/{}", env!("CARGO_PKG_VERSION"))),
-            "the installed tree must come from the new tag's cache:\n{listed}"
+            row.install_path.as_deref().is_some_and(|path| Path::new(path).ends_with(&cache)),
+            "the installed tree must come from the new tag's cache: {row:?}"
         );
-        assert!(listed.contains("\"enabled\": true"), "the re-point must not disable the plugin:\n{listed}");
+        assert!(row.enabled, "the re-point must not disable the plugin: {row:?}");
         let market = String::from_utf8_lossy(&claude(&["plugin", "marketplace", "list", "--json"]).stdout).into_owned();
         assert!(market.contains(&format!("\"ref\": \"{tag}\"")), "the marketplace must track {tag}:\n{market}");
         let settings = fs::read_to_string(sb.root.join("cfg").join("settings.json")).unwrap();
